@@ -39,7 +39,6 @@ jobs:
           fi
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "Baixando Android Command Line Tools..."
             curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
             rm -rf /tmp/cmdline-extract
             mkdir -p /tmp/cmdline-extract "$SDK_ROOT/cmdline-tools"
@@ -55,8 +54,13 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=0 "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=1 "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=3 "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+          echo "=== SDKs instalados ==="
+          ls -1 "$SDK_ROOT/platforms" || true
+          ls -1 "$SDK_ROOT/build-tools" || true
 
       - name: Configurar Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -78,11 +82,19 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -keystore debug.keystore -storepass android | head -n 5
 
       - name: Compilar APK de debug
         env:
           GRADLE_OPTS: "-Xmx3g -Dfile.encoding=UTF-8"
-        run: gradle :app:assembleDebug --no-daemon --max-workers=2 --console=plain --stacktrace
+        run: |
+          set -o pipefail
+          if ! gradle :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain 2>&1 | tee /tmp/gradle_build.log; then
+            echo "================ RESUMO DO ERRO ================"
+            grep -nE "FAILURE:|What went wrong:|Caused by:|Execution failed for task|> |e: " /tmp/gradle_build.log | tail -n 30 || tail -n 30 /tmp/gradle_build.log
+            echo "================================================"
+            exit 1
+          fi
 
       - name: Disponibilizar APK para download
         uses: actions/upload-artifact@v4
