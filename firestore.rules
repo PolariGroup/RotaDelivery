@@ -1,0 +1,404 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        ('email_verified' in request.auth.token &&
+         'email' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email == 'claricemique06@gmail.com')
+      );
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.role in ['MERCHANT', 'COURIER', 'SUPER_ADMIN'] &&
+             isOptString(data, 'phone', 30) &&
+             isOptString(data, 'storeId', 128) &&
+             isOptString(data, 'storeCode', 20) &&
+             isOptString(data, 'vehiclePlate', 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStoreCode(data) {
+      return data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 128 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 80 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStore(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+             data.address is string && data.address.size() >= 5 && data.address.size() <= 180 &&
+             data.storeCode is string && data.storeCode.size() >= 4 && data.storeCode.size() <= 16 &&
+             data.storeCode.matches('^[A-Z0-9\\-]+$') &&
+             data.subscriptionStatus in ['TRIAL', 'ACTIVE', 'PAST_DUE', 'SUSPENDED'] &&
+             data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 40 &&
+             data.monthlyFeeCents is int && data.monthlyFeeCents >= 0 && data.monthlyFeeCents <= 10000000 &&
+             data.dueDay is int && data.dueDay >= 1 && data.dueDay <= 31 &&
+             data.autoPrintEnabled is bool &&
+             data.paperWidthMm in [58, 80] &&
+             data.ifoodEnabled is bool &&
+             data.food99Enabled is bool &&
+             isOptString(data, 'phone', 30) &&
+             isOptString(data, 'printerName', 80) &&
+             isOptString(data, 'printerAddress', 40) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStoreIntegrations(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.ifoodStatus in ['DISCONNECTED', 'CONNECTED', 'ERROR'] &&
+             data.food99Status in ['DISCONNECTED', 'CONNECTED', 'ERROR'] &&
+             isOptString(data, 'ifoodClientId', 200) &&
+             isOptString(data, 'ifoodToken', 1200) &&
+             isOptString(data, 'ifoodMerchantId', 120) &&
+             isOptString(data, 'food99AppId', 200) &&
+             isOptString(data, 'food99Token', 1200) &&
+             isOptString(data, 'food99StoreId', 120) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCourier(data) {
+      return data.courierUid is string && data.courierUid.size() >= 1 && data.courierUid.size() <= 128 &&
+             data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 128 &&
+             data.storeCode is string && data.storeCode.size() >= 4 && data.storeCode.size() <= 16 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+             data.status in ['AVAILABLE', 'ON_DELIVERY', 'OFFLINE'] &&
+             data.currentLat is number && data.currentLat >= -90 && data.currentLat <= 90 &&
+             data.currentLng is number && data.currentLng >= -180 && data.currentLng <= 180 &&
+             data.completedDeliveries is int && data.completedDeliveries >= 0 && data.completedDeliveries <= 1000000 &&
+             isOptString(data, 'phone', 30) &&
+             isOptString(data, 'vehiclePlate', 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrder(data) {
+      return data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 128 &&
+             data.storeOwnerId is string && data.storeOwnerId.size() >= 1 && data.storeOwnerId.size() <= 128 &&
+             data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 24 &&
+             data.channel in ['DIRECT', 'IFOOD', 'FOOD99'] &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+             data.deliveryAddress is string && data.deliveryAddress.size() >= 5 && data.deliveryAddress.size() <= 180 &&
+             data.destLat is number && data.destLat >= -90 && data.destLat <= 90 &&
+             data.destLng is number && data.destLng >= -180 && data.destLng <= 180 &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 600 &&
+             data.totalCents is int && data.totalCents >= 0 && data.totalCents <= 10000000 &&
+             data.deliveryFeeCents is int && data.deliveryFeeCents >= 0 && data.deliveryFeeCents <= 1000000 &&
+             data.paymentMethod in ['PIX', 'CARD', 'CASH', 'ONLINE'] &&
+             data.status in ['NEW', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'] &&
+             data.printed is bool &&
+             data.aiPriorityScore is int && data.aiPriorityScore >= 0 && data.aiPriorityScore <= 100 &&
+             isOptString(data, 'customerPhone', 30) &&
+             isOptString(data, 'neighborhood', 80) &&
+             isOptString(data, 'notes', 300) &&
+             isOptString(data, 'assignedCourierUid', 128) &&
+             isOptString(data, 'assignedCourierName', 80) &&
+             isOptString(data, 'aiNote', 400) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 128 &&
+             data.referenceMonth is string && data.referenceMonth.size() >= 4 && data.referenceMonth.size() <= 10 &&
+             data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 10000000 &&
+             data.status in ['PENDING', 'PAID', 'OVERDUE'] &&
+             data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 20 &&
+             isOptString(data, 'paidAtLabel', 40) &&
+             isOptString(data, 'notes', 240) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- Admins Allowlist (read own only; managed server-side) ----
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, write: if false;
+    }
+
+    // ---- Global App Config (Super Admin writes portal link; signed-in users read) ----
+    match /config/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'portal';
+      allow list: if false;
+
+      allow create, update: if isSuperAdmin() &&
+                               isValidId(docId) &&
+                               docId == 'portal' &&
+                               incoming().url is string &&
+                               incoming().url.size() <= 300 &&
+                               (incoming().url == '' || incoming().url.matches('^https://.*')) &&
+                               isOptString(incoming(), 'label', 80) &&
+                               isValidTimestamp(incoming().updatedAt) &&
+                               incoming().keys().hasAll(['url', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['url', 'label', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(docId) && docId == 'portal';
+    }
+
+    // ---- Users (PII isolated to owner & Super Admin) ----
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'storeId', 'storeCode', 'vehiclePlate', 'createdAt', 'updatedAt']) &&
+                       (incoming().role in ['MERCHANT', 'COURIER'] || isSuperAdmin());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'storeId', 'storeCode', 'vehiclePlate', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'storeId', 'storeCode', 'vehiclePlate', 'updatedAt']))
+                       );
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // ---- Store Codes (Exact lookup only for courier affiliation) ----
+    match /store_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isSuperAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(code) &&
+                       isValidStoreCode(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().storeId == request.auth.uid &&
+                       incoming().keys().hasAll(['storeId', 'ownerId', 'storeName', 'category', 'createdAt']) &&
+                       incoming().keys().hasOnly(['storeId', 'ownerId', 'storeName', 'category', 'createdAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(code) &&
+                       isValidStoreCode(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().storeId == existing().storeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isSuperAdmin() || existing().ownerId == request.auth.uid) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'category']);
+
+      allow delete: if isSignedIn() && isValidId(code) && (isSuperAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // ---- Stores (Merchant owns ops; Super Admin owns billing & subscriptions) ----
+    match /stores/{storeId} {
+      allow get: if isSignedIn() && isValidId(storeId) && (request.auth.uid == storeId || isSuperAdmin());
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(storeId) &&
+                       isValidStore(incoming()) &&
+                       request.auth.uid == storeId &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().subscriptionStatus == 'TRIAL' &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'category', 'address', 'storeCode', 'subscriptionStatus', 'planName', 'monthlyFeeCents', 'dueDay', 'autoPrintEnabled', 'paperWidthMm', 'ifoodEnabled', 'food99Enabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'category', 'address', 'phone', 'storeCode', 'subscriptionStatus', 'planName', 'monthlyFeeCents', 'dueDay', 'autoPrintEnabled', 'printerName', 'printerAddress', 'paperWidthMm', 'ifoodEnabled', 'food99Enabled', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(storeId) &&
+                       isValidStore(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isSuperAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'planName', 'monthlyFeeCents', 'dueDay', 'name', 'category', 'address', 'phone', 'updatedAt'])) ||
+                         (request.auth.uid == storeId &&
+                          incoming().storeCode == existing().storeCode &&
+                          incoming().subscriptionStatus == existing().subscriptionStatus &&
+                          incoming().planName == existing().planName &&
+                          incoming().monthlyFeeCents == existing().monthlyFeeCents &&
+                          incoming().dueDay == existing().dueDay &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'address', 'phone', 'autoPrintEnabled', 'printerName', 'printerAddress', 'paperWidthMm', 'ifoodEnabled', 'food99Enabled', 'updatedAt']))
+                       );
+
+      allow delete: if isSuperAdmin();
+
+      // ---- Private Store API Tokens (iFood & 99Food) ----
+      match /secrets/{docId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(docId) && request.auth.uid == storeId;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidId(storeId) &&
+                         docId == 'integrations' &&
+                         request.auth.uid == storeId &&
+                         isValidStoreIntegrations(incoming()) &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().keys().hasAll(['ownerId', 'ifoodStatus', 'food99Status', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'ifoodClientId', 'ifoodToken', 'ifoodMerchantId', 'food99AppId', 'food99Token', 'food99StoreId', 'ifoodStatus', 'food99Status', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(storeId) &&
+                         docId == 'integrations' &&
+                         request.auth.uid == storeId &&
+                         isValidStoreIntegrations(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['ifoodClientId', 'ifoodToken', 'ifoodMerchantId', 'food99AppId', 'food99Token', 'food99StoreId', 'ifoodStatus', 'food99Status', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(storeId) && request.auth.uid == storeId;
+      }
+
+      // ---- Affiliated Couriers (Requires valid storeCode linking to storeId) ----
+      match /couriers/{courierUid} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(courierUid) &&
+                      (request.auth.uid == storeId || request.auth.uid == courierUid || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == storeId || isSuperAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(storeId) &&
+                         isValidId(courierUid) &&
+                         request.auth.uid == courierUid &&
+                         isValidCourier(incoming()) &&
+                         incoming().courierUid == request.auth.uid &&
+                         incoming().storeId == storeId &&
+                         incoming().keys().hasAll(['courierUid', 'storeId', 'storeCode', 'displayName', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['courierUid', 'storeId', 'storeCode', 'displayName', 'phone', 'vehiclePlate', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/store_codes/$(incoming().storeCode)) &&
+                         get(/databases/$(database)/documents/store_codes/$(incoming().storeCode)).data.storeId == storeId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(storeId) &&
+                         isValidId(courierUid) &&
+                         isValidCourier(incoming()) &&
+                         incoming().courierUid == existing().courierUid &&
+                         incoming().storeId == existing().storeId &&
+                         incoming().storeCode == existing().storeCode &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'phone', 'vehiclePlate', 'updatedAt'])) ||
+                           (request.auth.uid == courierUid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehiclePlate', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'updatedAt'])) ||
+                           (request.auth.uid == storeId &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedDeliveries', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(courierUid) &&
+                         (request.auth.uid == storeId || request.auth.uid == courierUid || isSuperAdmin());
+      }
+
+      // ---- Orders & Automatic Tickets (Comandas) ----
+      match /orders/{orderId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(orderId) &&
+                      (request.auth.uid == storeId ||
+                       resource.data.assignedCourierUid == request.auth.uid ||
+                       isSuperAdmin());
+
+        allow list: if isSignedIn() && (
+          request.auth.uid == storeId ||
+          isSuperAdmin() ||
+          resource.data.assignedCourierUid == request.auth.uid
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(storeId) &&
+                         isValidId(orderId) &&
+                         request.auth.uid == storeId &&
+                         isValidOrder(incoming()) &&
+                         incoming().storeId == storeId &&
+                         incoming().storeOwnerId == storeId &&
+                         incoming().keys().hasAll(['storeId', 'storeOwnerId', 'orderNumber', 'channel', 'customerName', 'deliveryAddress', 'destLat', 'destLng', 'itemsSummary', 'totalCents', 'deliveryFeeCents', 'paymentMethod', 'status', 'printed', 'aiPriorityScore', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['storeId', 'storeOwnerId', 'orderNumber', 'channel', 'customerName', 'customerPhone', 'deliveryAddress', 'neighborhood', 'destLat', 'destLng', 'itemsSummary', 'totalCents', 'deliveryFeeCents', 'paymentMethod', 'notes', 'status', 'assignedCourierUid', 'assignedCourierName', 'printed', 'aiPriorityScore', 'aiNote', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(storeId) &&
+                         isValidId(orderId) &&
+                         isValidOrder(incoming()) &&
+                         incoming().storeId == existing().storeId &&
+                         incoming().storeOwnerId == existing().storeOwnerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           isSuperAdmin() ||
+                           (
+                             existing().status != 'DELIVERED' &&
+                             existing().status != 'CANCELLED' &&
+                             (
+                               (request.auth.uid == storeId &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedCourierUid', 'assignedCourierName', 'printed', 'aiPriorityScore', 'aiNote', 'notes', 'updatedAt'])) ||
+                               (existing().assignedCourierUid == request.auth.uid &&
+                                incoming().status in ['OUT_FOR_DELIVERY', 'DELIVERED'] &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+                             )
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(orderId) &&
+                         (request.auth.uid == storeId || isSuperAdmin());
+      }
+
+      // ---- Monthly Subscription Payments (Super Admin writes; Merchant reads own) ----
+      match /payments/{paymentId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(paymentId) &&
+                      (request.auth.uid == storeId || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == storeId || isSuperAdmin());
+
+        allow create: if isSuperAdmin() &&
+                         isValidId(storeId) &&
+                         isValidId(paymentId) &&
+                         isValidPayment(incoming()) &&
+                         incoming().storeId == storeId &&
+                         incoming().keys().hasAll(['storeId', 'referenceMonth', 'amountCents', 'status', 'dueDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['storeId', 'referenceMonth', 'amountCents', 'status', 'dueDate', 'paidAtLabel', 'notes', 'createdAt', 'updatedAt']);
+
+        allow update: if isSuperAdmin() &&
+                         isValidId(storeId) &&
+                         isValidId(paymentId) &&
+                         isValidPayment(incoming()) &&
+                         incoming().storeId == existing().storeId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['referenceMonth', 'amountCents', 'status', 'dueDate', 'paidAtLabel', 'notes', 'updatedAt']);
+
+        allow delete: if isSuperAdmin() && isValidId(storeId) && isValidId(paymentId);
+      }
+    }
+  }
+}

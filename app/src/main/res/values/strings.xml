@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">RotaIA</string>
+    <string name="tagline">Delivery automatizado com IA</string>
+    <string name="sign_in_google">Entrar com Google</string>
+    <string name="sign_out">Sair da conta</string>
+    <string name="tab_orders">Pedidos</string>
+    <string name="tab_map">Mapa</string>
+    <string name="tab_team">Equipe</string>
+    <string name="tab_admin">Painel</string>
+    <string name="tab_routes">Rotas</string>
+    <string name="tab_history">Histórico</string>
+    <string name="tab_stores">Lojistas</string>
+    <string name="tab_billing">Mensalidades</string>
+    <string name="role_merchant">Lojista</string>
+    <string name="role_courier">Motoboy</string>
+    <string name="role_super_admin">Super Adm</string>
+    <string name="store_code_label">Código da Loja</string>
+    <string name="auto_print_title">Impressão automática</string>
+    <string name="printer_link_title">Impressora térmica</string>
+    <string name="integrations_title">Integrações iFood &amp; 99Food</string>
+    <string name="ai_assistant_title">Copiloto IA</string>
+    <string name="new_order">Novo pedido</string>
+    <string name="error_generic">Não foi possível concluir a operação. Tente novamente.</string>
+</resources>

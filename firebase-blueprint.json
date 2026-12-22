@@ -1,0 +1,222 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil autenticado de lojista, motoboy ou super administrador",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID do Firebase Auth" },
+        "displayName": { "type": "string", "description": "Nome exibido" },
+        "email": { "type": "string", "description": "E-mail autenticado" },
+        "phone": { "type": "string", "description": "Telefone opcional" },
+        "role": { "type": "string", "enum": ["MERCHANT", "COURIER", "SUPER_ADMIN"] },
+        "storeId": { "type": "string", "description": "ID da loja propria ou afiliada" },
+        "storeCode": { "type": "string", "description": "Codigo publico da loja" },
+        "vehiclePlate": { "type": "string", "description": "Placa da moto (motoboy)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "StoreCode": {
+      "title": "StoreCode",
+      "description": "Indice publico por codigo exato para afiliacao de motoboys",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "storeName": { "type": "string" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["storeId", "ownerId", "storeName", "category", "createdAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Dados da loja do lojista e status da mensalidade",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "storeCode": { "type": "string" },
+        "subscriptionStatus": { "type": "string", "enum": ["TRIAL", "ACTIVE", "PAST_DUE", "SUSPENDED"] },
+        "planName": { "type": "string" },
+        "monthlyFeeCents": { "type": "integer" },
+        "dueDay": { "type": "integer" },
+        "autoPrintEnabled": { "type": "boolean" },
+        "printerName": { "type": "string" },
+        "printerAddress": { "type": "string" },
+        "paperWidthMm": { "type": "integer" },
+        "ifoodEnabled": { "type": "boolean" },
+        "food99Enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "category",
+        "address",
+        "storeCode",
+        "subscriptionStatus",
+        "planName",
+        "monthlyFeeCents",
+        "dueDay",
+        "autoPrintEnabled",
+        "paperWidthMm",
+        "ifoodEnabled",
+        "food99Enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreIntegrations": {
+      "title": "StoreIntegrations",
+      "description": "Tokens privados de API iFood e 99Food isolados por loja",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ifoodClientId": { "type": "string" },
+        "ifoodToken": { "type": "string" },
+        "ifoodMerchantId": { "type": "string" },
+        "food99AppId": { "type": "string" },
+        "food99Token": { "type": "string" },
+        "food99StoreId": { "type": "string" },
+        "ifoodStatus": { "type": "string", "enum": ["DISCONNECTED", "CONNECTED", "ERROR"] },
+        "food99Status": { "type": "string", "enum": ["DISCONNECTED", "CONNECTED", "ERROR"] },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["ownerId", "ifoodStatus", "food99Status", "updatedAt"]
+    },
+    "Courier": {
+      "title": "Courier",
+      "description": "Motoboy afiliado a uma loja via codigo do lojista",
+      "type": "object",
+      "properties": {
+        "courierUid": { "type": "string" },
+        "storeId": { "type": "string" },
+        "storeCode": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "vehiclePlate": { "type": "string" },
+        "status": { "type": "string", "enum": ["AVAILABLE", "ON_DELIVERY", "OFFLINE"] },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "completedDeliveries": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "courierUid",
+        "storeId",
+        "storeCode",
+        "displayName",
+        "status",
+        "currentLat",
+        "currentLng",
+        "completedDeliveries",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pedido de delivery com comanda automatica e analise de IA",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "storeOwnerId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "channel": { "type": "string", "enum": ["DIRECT", "IFOOD", "FOOD99"] },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "neighborhood": { "type": "string" },
+        "destLat": { "type": "number" },
+        "destLng": { "type": "number" },
+        "itemsSummary": { "type": "string" },
+        "totalCents": { "type": "integer" },
+        "deliveryFeeCents": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["PIX", "CARD", "CASH", "ONLINE"] },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["NEW", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"] },
+        "assignedCourierUid": { "type": "string" },
+        "assignedCourierName": { "type": "string" },
+        "printed": { "type": "boolean" },
+        "aiPriorityScore": { "type": "integer" },
+        "aiNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "storeId",
+        "storeOwnerId",
+        "orderNumber",
+        "channel",
+        "customerName",
+        "deliveryAddress",
+        "destLat",
+        "destLng",
+        "itemsSummary",
+        "totalCents",
+        "deliveryFeeCents",
+        "paymentMethod",
+        "status",
+        "printed",
+        "aiPriorityScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubscriptionPayment": {
+      "title": "SubscriptionPayment",
+      "description": "Registro mensal de cobranca do lojista gerenciado pelo Super Adm",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "referenceMonth": { "type": "string" },
+        "amountCents": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "PAID", "OVERDUE"] },
+        "dueDate": { "type": "string" },
+        "paidAtLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["storeId", "referenceMonth", "amountCents", "status", "dueDate", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis individuais isolados por UID"
+    },
+    "/store_codes/{code}": {
+      "schema": { "$ref": "#/entities/StoreCode" },
+      "description": "Consulta exata de codigo de loja para afiliacao de motoboys"
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Lojas dos lojistas e status de mensalidade"
+    },
+    "/stores/{storeId}/secrets/{docId}": {
+      "schema": { "$ref": "#/entities/StoreIntegrations" },
+      "description": "Tokens privados iFood e 99Food do lojista"
+    },
+    "/stores/{storeId}/couriers/{courierUid}": {
+      "schema": { "$ref": "#/entities/Courier" },
+      "description": "Motoboys afiliados a loja"
+    },
+    "/stores/{storeId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Pedidos e comandas da loja"
+    },
+    "/stores/{storeId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPayment" },
+      "description": "Mensalidades da loja gerenciadas pelo Super Adm"
+    }
+  }
+}

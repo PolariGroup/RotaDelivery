@@ -1,0 +1,6 @@
+{
+  "name": "RotaIA",
+  "description": "Plataforma de delivery automatizada com IA para lojistas, motoboys e super administrador, com impressao automatica de comandas e suporte a tokens iFood e 99Food.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
