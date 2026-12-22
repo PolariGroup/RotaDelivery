@@ -8,6 +8,7 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Baixar codigo do repositorio
@@ -19,7 +20,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Preparar Android SDK e licencas
+      - name: Preparar Android SDK 37 e licencas
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "$SDK_ROOT"
@@ -54,9 +55,8 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Configurar Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -80,7 +80,9 @@ jobs:
           fi
 
       - name: Compilar APK de debug
-        run: gradle :app:assembleDebug --no-daemon
+        env:
+          GRADLE_OPTS: "-Xmx3g -Dfile.encoding=UTF-8"
+        run: gradle :app:assembleDebug --no-daemon --max-workers=2 --console=plain --stacktrace
 
       - name: Disponibilizar APK para download
         uses: actions/upload-artifact@v4
