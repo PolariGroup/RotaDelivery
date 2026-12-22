@@ -58,8 +58,10 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
 
-      - name: Configurar Gradle
+      - name: Configurar Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Restaurar keystore de debug para Google Sign-In
         run: |
@@ -77,11 +79,8 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Dar permissao ao gradlew
-        run: chmod +x gradlew
-
       - name: Compilar APK de debug
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug --no-daemon
 
       - name: Disponibilizar APK para download
         uses: actions/upload-artifact@v4
