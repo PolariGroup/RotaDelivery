@@ -35,6 +35,7 @@ import com.example.core.SUPER_ADMIN_EMAIL
 import com.example.core.configureAppCheck
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
+import com.example.data.repository.AddressGeocoder
 import com.example.data.repository.AiAutomationService
 import com.example.data.repository.DeliveryPlatformApiClient
 import com.example.data.repository.RotaIaRepository
@@ -212,6 +213,7 @@ private fun AuthenticatedShell(
                                         aiService = AiAutomationService(),
                                         printerManager = ThermalPrinterManager(app),
                                         apiClient = DeliveryPlatformApiClient(),
+                                        geocoder = AddressGeocoder(app),
                                         storeId = storeId
                                     )
                                 }

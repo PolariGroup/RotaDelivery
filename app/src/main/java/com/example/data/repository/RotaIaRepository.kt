@@ -215,6 +215,7 @@ class RotaIaRepository(
                 "currentLat" to -23.5505,
                 "currentLng" to -46.6333,
                 "completedDeliveries" to 0L,
+                "inWaitingQueue" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -436,11 +437,92 @@ class RotaIaRepository(
                 "status" to status.name,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (status == CourierStatus.OFFLINE || status == CourierStatus.ON_DELIVERY) {
+                updates["inWaitingQueue"] = false
+                updates["queueJoinedAt"] = FieldValue.delete()
+            }
             if (lat != null && lng != null) {
                 updates["currentLat"] = lat.coerceIn(-90.0, 90.0)
                 updates["currentLng"] = lng.coerceIn(-180.0, 180.0)
             }
             db.document(path).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(Exception(friendlyErrorMessage(e), e))
+        }
+    }
+
+    suspend fun confirmCourierArrivalAtStore(
+        storeId: String,
+        courierUid: String,
+        lat: Double? = null,
+        lng: Double? = null
+    ): Result<Unit> {
+        val path = "stores/$storeId/couriers/$courierUid"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "status" to CourierStatus.AVAILABLE.name,
+                "inWaitingQueue" to true,
+                "queueJoinedAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (lat != null && lng != null) {
+                updates["currentLat"] = lat.coerceIn(-90.0, 90.0)
+                updates["currentLng"] = lng.coerceIn(-180.0, 180.0)
+            }
+            db.document(path).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(Exception(friendlyErrorMessage(e), e))
+        }
+    }
+
+    suspend fun leaveWaitingQueue(
+        storeId: String,
+        courierUid: String
+    ): Result<Unit> {
+        val path = "stores/$storeId/couriers/$courierUid"
+        return try {
+            requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "inWaitingQueue" to false,
+                    "queueJoinedAt" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(Exception(friendlyErrorMessage(e), e))
+        }
+    }
+
+    suspend fun updateCourierLocation(
+        storeId: String,
+        courierUid: String,
+        lat: Double,
+        lng: Double
+    ): Result<Unit> {
+        val path = "stores/$storeId/couriers/$courierUid"
+        return try {
+            requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "currentLat" to lat.coerceIn(-90.0, 90.0),
+                    "currentLng" to lng.coerceIn(-180.0, 180.0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -611,30 +693,41 @@ class RotaIaRepository(
         }
     }
 
-    suspend fun assignCourierToOrder(
+    suspend fun dispatchOrderToCourier(
         storeId: String,
         orderId: String,
         courierUid: String,
         courierName: String,
         aiNote: String? = null
     ): Result<Unit> {
-        val path = "stores/$storeId/orders/$orderId"
+        val orderPath = "stores/$storeId/orders/$orderId"
         return try {
             requireUserId()
-            val updates = mutableMapOf<String, Any>(
+            val batch = db.batch()
+            val orderUpdates = mutableMapOf<String, Any>(
                 "assignedCourierUid" to courierUid.take(128),
                 "assignedCourierName" to courierName.take(80),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (aiNote != null) {
-                updates["aiNote"] = aiNote.take(400)
+                orderUpdates["aiNote"] = aiNote.take(400)
             }
-            db.document(path).update(updates).await()
+            batch.update(db.document(orderPath), orderUpdates)
+            batch.update(
+                db.collection("stores").document(storeId).collection("couriers").document(courierUid),
+                mapOf(
+                    "status" to CourierStatus.ON_DELIVERY.name,
+                    "inWaitingQueue" to false,
+                    "queueJoinedAt" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            handleFirestoreError(e, OperationType.UPDATE, orderPath)
             Result.failure(Exception(friendlyErrorMessage(e), e))
         }
     }
@@ -685,6 +778,8 @@ class RotaIaRepository(
                 mapOf(
                     "completedDeliveries" to FieldValue.increment(1L),
                     "status" to CourierStatus.AVAILABLE.name,
+                    "inWaitingQueue" to false,
+                    "queueJoinedAt" to FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )

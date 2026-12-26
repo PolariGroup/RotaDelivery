@@ -1,7 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +45,9 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.WhereToVote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,9 +67,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +88,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.formatBrl
 import com.example.core.formatDateTime
+import com.example.core.formatTimeShort
+import com.example.core.formatWaitDuration
 import com.example.data.model.Courier
 import com.example.data.model.CourierStatus
 import com.example.data.model.Order
@@ -102,10 +119,60 @@ fun CourierDashboardScreen(
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
     val routePlan by viewModel.routePlan.collectAsStateWithLifecycle()
     val isOptimizing by viewModel.isOptimizing.collectAsStateWithLifecycle()
+    val isUpdatingQueue by viewModel.isUpdatingQueue.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var gpsActive by remember { mutableStateOf(false) }
+    var selectedMapOrder by remember { mutableStateOf<Order?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val hasLocationPermission: () -> Boolean = {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            gpsActive = true
+            viewModel.showMessage("GPS ativado! Sua posição real aparece no mapa.")
+        } else {
+            viewModel.showMessage("Permissão de localização negada.")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    DisposableEffect(gpsActive) {
+        if (!gpsActive || !hasLocationPermission()) {
+            return@DisposableEffect onDispose { }
+        }
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return@DisposableEffect onDispose { }
+        val listener = LocationListener { loc: Location ->
+            viewModel.updateLiveLocation(loc.latitude, loc.longitude)
+        }
+        runCatching {
+            val lastGps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            val lastNet = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            val best = lastGps ?: lastNet
+            if (best != null) {
+                viewModel.updateLiveLocation(best.latitude, best.longitude)
+            }
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 8000L, 15f, listener)
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 12000L, 25f, listener)
+            }
+        }
+        onDispose {
+            runCatching { lm.removeUpdates(listener) }
+        }
+    }
 
     LaunchedEffect(message) {
         message?.let {
@@ -123,10 +190,39 @@ fun CourierDashboardScreen(
         orders.filter { it.statusEnum == OrderStatus.DELIVERED }
     }
 
-    fun openExternalMaps(address: String) {
+    fun openExternalMaps(order: Order) {
+        val label = "${order.deliveryAddress}${if (order.neighborhood.isNotBlank()) ", ${order.neighborhood}" else ""}"
+        val uri = if (order.destLat != 0.0 && order.destLng != 0.0) {
+            Uri.parse("geo:${order.destLat},${order.destLng}?q=${Uri.encode(label)}")
+        } else {
+            Uri.parse("geo:0,0?q=${Uri.encode(label)}")
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openExternalMapsAddress(address: String) {
         val uri = Uri.parse("geo:0,0?q=${Uri.encode(address)}")
         val intent = Intent(Intent.ACTION_VIEW, uri)
         runCatching { context.startActivity(intent) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun confirmArrivalWithOptionalGps() {
+        var lat: Double? = null
+        var lng: Double? = null
+        if (hasLocationPermission()) {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val best = runCatching {
+                lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }.getOrNull()
+            if (best != null) {
+                lat = best.latitude
+                lng = best.longitude
+            }
+        }
+        viewModel.confirmArrivalAtStore(lat, lng)
     }
 
     Scaffold(
@@ -219,19 +315,85 @@ fun CourierDashboardScreen(
                             routePlanStops = routePlan?.orderedStops.orEmpty(),
                             routePlanMinutes = routePlan?.estimatedMinutes,
                             isOptimizing = isOptimizing,
+                            isUpdatingQueue = isUpdatingQueue,
+                            onConfirmArrival = ::confirmArrivalWithOptionalGps,
+                            onLeaveQueue = viewModel::leaveWaitingQueue,
                             onChangeStatus = viewModel::setAvailability,
                             onOptimizeWithAi = viewModel::optimizeActiveRoutesWithAi,
                             onStartRoute = viewModel::startRoute,
                             onFinishDelivery = viewModel::finishDelivery,
-                            onOpenGps = ::openExternalMaps
+                            onOpenGps = ::openExternalMapsAddress
                         )
                         1 -> Box(Modifier.fillMaxSize().padding(16.dp)) {
                             InteractiveDeliveryMap(
                                 storeName = "Loja $storeCode",
                                 orders = activeOrders,
                                 couriers = listOfNotNull(courier),
-                                onSelectOrder = { openExternalMaps(it.deliveryAddress) }
+                                selectedOrderId = selectedMapOrder?.id,
+                                onSelectOrder = { selectedMapOrder = it },
+                                onRequestLocation = {
+                                    if (hasLocationPermission()) {
+                                        gpsActive = true
+                                        viewModel.showMessage("GPS atualizado no mapa!")
+                                    } else {
+                                        locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
+                                }
                             )
+                            selectedMapOrder?.let { ord ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(20.dp),
+                                    shadowElevation = 8.dp,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(12.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                "${ord.orderNumber} • ${ord.customerName}",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            OrderStatusPill(ord.statusEnum)
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "${ord.deliveryAddress}${if (ord.neighborhood.isNotBlank()) " • ${ord.neighborhood}" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = { selectedMapOrder = null },
+                                                modifier = Modifier.weight(1f).height(48.dp)
+                                            ) { Text("Fechar") }
+                                            Button(
+                                                onClick = { openExternalMaps(ord) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
+                                                modifier = Modifier.weight(1.3f).height(48.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Navegar GPS")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         2 -> CourierHistoryTab(
                             completedOrders = completedOrders,
@@ -253,17 +415,40 @@ private fun CourierRoutesTab(
     routePlanStops: List<String>,
     routePlanMinutes: Int?,
     isOptimizing: Boolean,
+    isUpdatingQueue: Boolean,
+    onConfirmArrival: () -> Unit,
+    onLeaveQueue: () -> Unit,
     onChangeStatus: (CourierStatus) -> Unit,
     onOptimizeWithAi: () -> Unit,
     onStartRoute: (Order) -> Unit,
     onFinishDelivery: (Order) -> Unit,
     onOpenGps: (String) -> Unit
 ) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(courier?.inWaitingQueue) {
+        while (courier?.isWaitingAtStore == true) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(30_000L)
+        }
+    }
+    val hasActiveDelivery = activeOrders.isNotEmpty() || courier?.statusEnum == CourierStatus.ON_DELIVERY
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            CourierStoreQueueCard(
+                courier = courier,
+                hasActiveDelivery = hasActiveDelivery,
+                isUpdatingQueue = isUpdatingQueue,
+                nowMs = nowMs,
+                onConfirmArrival = onConfirmArrival,
+                onLeaveQueue = onLeaveQueue
+            )
+        }
+
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -546,3 +731,139 @@ private fun CourierHistoryTab(
         }
     }
 }
+
+@Composable
+private fun CourierStoreQueueCard(
+    courier: Courier?,
+    hasActiveDelivery: Boolean,
+    isUpdatingQueue: Boolean,
+    nowMs: Long,
+    onConfirmArrival: () -> Unit,
+    onLeaveQueue: () -> Unit
+) {
+    val isInQueue = courier?.isWaitingAtStore == true
+    val bgColor = when {
+        isInQueue -> EmeraldSuccess.copy(alpha = 0.12f)
+        hasActiveDelivery -> AiIndigo.copy(alpha = 0.10f)
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    }
+    val borderColor = when {
+        isInQueue -> EmeraldSuccess
+        hasActiveDelivery -> AiIndigo.copy(alpha = 0.5f)
+        else -> CoralPrimary.copy(alpha = 0.6f)
+    }
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.5.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("courier_waiting_queue_card")
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = when {
+                        isInQueue -> Icons.Rounded.CheckCircle
+                        hasActiveDelivery -> Icons.Rounded.DeliveryDining
+                        else -> Icons.Rounded.Storefront
+                    },
+                    contentDescription = null,
+                    tint = when {
+                        isInQueue -> EmeraldSuccess
+                        hasActiveDelivery -> AiIndigo
+                        else -> CoralPrimary
+                    },
+                    modifier = Modifier.size(26.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            isInQueue -> "Você está na fila de espera"
+                            hasActiveDelivery -> "Entrega em andamento"
+                            else -> "Chegou no estabelecimento?"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            isInQueue -> {
+                                val arrived = formatTimeShort(courier?.queueJoinedAt)
+                                val wait = formatWaitDuration(courier?.queueJoinedAt, nowMs)
+                                "Confirmado às $arrived • esperando há $wait"
+                            }
+                            hasActiveDelivery -> "Ao voltar para a loja, confirme sua chegada para entrar na fila."
+                            else -> "Confirme sua chegada para entrar na lista de espera em ordem de chegada."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (isInQueue) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = EmeraldSuccess,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "O motoboy que espera há mais tempo recebe o próximo pedido primeiro.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSuccess,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onLeaveQueue,
+                    enabled = !isUpdatingQueue,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("courier_leave_queue_button")
+                ) {
+                    if (isUpdatingQueue) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Sair da fila de espera")
+                    }
+                }
+            } else if (!hasActiveDelivery) {
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onConfirmArrival,
+                    enabled = !isUpdatingQueue && courier != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("courier_confirm_arrival_button")
+                ) {
+                    if (isUpdatingQueue) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.WhereToVote, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cheguei na loja • Entrar na fila", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+

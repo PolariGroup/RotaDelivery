@@ -81,4 +81,19 @@ fun todayBr(): String {
     return SimpleDateFormat("dd/MM/yyyy", PT_BR).format(Timestamp.now().toDate())
 }
 
+fun formatWaitDuration(joinedAt: Timestamp?, nowMs: Long = System.currentTimeMillis()): String {
+    if (joinedAt == null) return "agora"
+    val diffMs = (nowMs - joinedAt.toDate().time).coerceAtLeast(0L)
+    val totalMinutes = diffMs / 60_000L
+    return when {
+        totalMinutes < 1L -> "agora"
+        totalMinutes < 60L -> "${totalMinutes} min"
+        else -> {
+            val hours = totalMinutes / 60L
+            val mins = totalMinutes % 60L
+            if (mins == 0L) "${hours}h" else "${hours}h ${mins}m"
+        }
+    }
+}
+
 const val SUPER_ADMIN_EMAIL = "claricemique06@gmail.com"

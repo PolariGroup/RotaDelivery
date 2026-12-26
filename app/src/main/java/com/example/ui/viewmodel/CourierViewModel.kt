@@ -57,6 +57,9 @@ class CourierViewModel(
     private val _isOptimizing = MutableStateFlow(false)
     val isOptimizing: StateFlow<Boolean> = _isOptimizing.asStateFlow()
 
+    private val _isUpdatingQueue = MutableStateFlow(false)
+    val isUpdatingQueue: StateFlow<Boolean> = _isUpdatingQueue.asStateFlow()
+
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
@@ -72,6 +75,16 @@ class CourierViewModel(
         }
     }
 
+    fun updateLiveLocation(lat: Double, lng: Double) {
+        viewModelScope.launch {
+            repository.updateCourierLocation(storeId, courierUid, lat, lng)
+        }
+    }
+
+    fun showMessage(text: String) {
+        _message.value = text
+    }
+
     fun startRoute(order: Order) {
         viewModelScope.launch {
             repository.updateOrderStatus(storeId, order.id, OrderStatus.OUT_FOR_DELIVERY)
@@ -83,10 +96,42 @@ class CourierViewModel(
         }
     }
 
+    fun confirmArrivalAtStore(lat: Double? = null, lng: Double? = null) {
+        if (_isUpdatingQueue.value) return
+        viewModelScope.launch {
+            _isUpdatingQueue.value = true
+            repository.confirmCourierArrivalAtStore(storeId, courierUid, lat, lng)
+                .onSuccess {
+                    _message.value = "Chegada confirmada! Você entrou na lista de espera da loja."
+                }
+                .onFailure {
+                    _message.value = it.localizedMessage ?: "Erro ao confirmar chegada na loja."
+                }
+            _isUpdatingQueue.value = false
+        }
+    }
+
+    fun leaveWaitingQueue() {
+        if (_isUpdatingQueue.value) return
+        viewModelScope.launch {
+            _isUpdatingQueue.value = true
+            repository.leaveWaitingQueue(storeId, courierUid)
+                .onSuccess {
+                    _message.value = "Você saiu da lista de espera."
+                }
+                .onFailure {
+                    _message.value = it.localizedMessage ?: "Erro ao sair da fila."
+                }
+            _isUpdatingQueue.value = false
+        }
+    }
+
     fun finishDelivery(order: Order) {
         viewModelScope.launch {
             repository.completeCourierDelivery(storeId, order.id, courierUid)
-                .onSuccess { _message.value = "Entrega ${order.orderNumber} finalizada! Bom trabalho." }
+                .onSuccess {
+                    _message.value = "Entrega ${order.orderNumber} finalizada! Ao chegar na loja, confirme sua chegada para entrar na fila."
+                }
                 .onFailure { _message.value = it.localizedMessage ?: "Erro ao finalizar entrega." }
         }
     }

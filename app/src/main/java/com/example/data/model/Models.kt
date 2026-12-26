@@ -187,11 +187,22 @@ data class Courier(
     val currentLat: Double = -23.5505,
     val currentLng: Double = -46.6333,
     val completedDeliveries: Long = 0L,
+    val inWaitingQueue: Boolean = false,
+    val queueJoinedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val statusEnum: CourierStatus get() = CourierStatus.fromRaw(status)
+    val isWaitingAtStore: Boolean
+        get() = inWaitingQueue && statusEnum == CourierStatus.AVAILABLE
 }
+
+fun List<Courier>.waitingQueueFifo(): List<Courier> =
+    filter { it.isWaitingAtStore }
+        .sortedWith(
+            compareBy<Courier> { it.queueJoinedAt?.toDate()?.time ?: Long.MAX_VALUE }
+                .thenBy { it.displayName.lowercase() }
+        )
 
 @Keep
 @IgnoreExtraProperties

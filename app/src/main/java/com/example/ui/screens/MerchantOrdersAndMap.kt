@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -62,12 +65,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.core.formatBrl
 import com.example.core.formatTimeShort
+import com.example.core.formatWaitDuration
 import com.example.data.model.Courier
 import com.example.data.model.Order
 import com.example.data.model.OrderChannel
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Store
+import com.example.data.model.waitingQueueFifo
 import com.example.ui.components.AiBadge
 import com.example.ui.components.ChannelBadge
 import com.example.ui.components.InteractiveDeliveryMap
@@ -89,6 +94,7 @@ fun MerchantOrdersTab(
     onOpenReceipt: (Order) -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf("ATIVOS") }
+    val waitingQueue = remember(couriers) { couriers.waitingQueueFifo() }
     val activeOrders = remember(orders) {
         orders.filter { it.statusEnum != OrderStatus.DELIVERED && it.statusEnum != OrderStatus.CANCELLED }
     }
@@ -172,6 +178,54 @@ fun MerchantOrdersTab(
                             text = "${store.paperWidthMm}mm",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            val firstInQueue = waitingQueue.firstOrNull()
+            Surface(
+                color = if (firstInQueue != null) EmeraldSuccess.copy(alpha = 0.12f)
+                else MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = if (firstInQueue != null) BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.45f)) else null,
+                modifier = Modifier.fillMaxWidth().testTag("orders_waiting_queue_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeliveryDining,
+                            contentDescription = null,
+                            tint = if (firstInQueue != null) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (firstInQueue != null) {
+                                "1º da fila: ${firstInQueue.displayName} • há ${formatWaitDuration(firstInQueue.queueJoinedAt)}"
+                            } else {
+                                "Fila de espera vazia • aguardando motoboys confirmarem chegada"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (firstInQueue != null) FontWeight.SemiBold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (waitingQueue.isNotEmpty()) {
+                        Text(
+                            text = "${waitingQueue.size} na fila",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccess
                         )
                     }
                 }
@@ -398,9 +452,9 @@ private fun MerchantOrderCard(
                     OutlinedButton(
                         onClick = onAutoDispatch,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(48.dp)
+                        modifier = Modifier.height(48.dp).testTag("dispatch_order_${order.id}")
                     ) {
-                        Text("Despachar IA")
+                        Text("Despachar")
                     }
                 }
 
@@ -429,11 +483,14 @@ private fun MerchantOrderCard(
 @Composable
 fun MerchantMapTab(
     storeName: String,
+    storeLat: Double? = null,
+    storeLng: Double? = null,
     orders: List<Order>,
     couriers: List<Courier>,
     onAutoDispatch: (Order) -> Unit,
     onOpenReceipt: (Order) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedOrder by remember { mutableStateOf<Order?>(null) }
 
     Box(
@@ -445,6 +502,8 @@ fun MerchantMapTab(
             storeName = storeName,
             orders = orders,
             couriers = couriers,
+            storeLat = storeLat,
+            storeLng = storeLng,
             selectedOrderId = selectedOrder?.id,
             onSelectOrder = { selectedOrder = it }
         )
@@ -482,19 +541,36 @@ fun MerchantMapTab(
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onOpenReceipt(order) }, modifier = Modifier.weight(1f).height(48.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val query = if (order.destLat != 0.0 && order.destLng != 0.0) {
+                                    "geo:${order.destLat},${order.destLng}?q=${Uri.encode("${order.deliveryAddress}, ${order.neighborhood}")}"
+                                } else {
+                                    "geo:0,0?q=${Uri.encode("${order.deliveryAddress}, ${order.neighborhood}")}"
+                                }
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(query))) }
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Ver no GPS")
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenReceipt(order) },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
                             Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Comanda")
                         }
-                        if (order.assignedCourierUid.isBlank()) {
-                            Button(
-                                onClick = { onAutoDispatch(order); selectedOrder = null },
-                                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Text("Despacho IA")
-                            }
+                    }
+                    if (order.assignedCourierUid.isBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { onAutoDispatch(order); selectedOrder = null },
+                            colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("map_dispatch_order_button")
+                        ) {
+                            Text("Despachar pedido")
                         }
                     }
                 }

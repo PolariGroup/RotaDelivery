@@ -448,3 +448,99 @@ test("Super Admin manages config/portal HTTPS link; merchants can only read it",
   // Nobody can list config collection
   await assertFails(merchantDb.collection("config").get());
 });
+
+test("Courier confirms arrival to join waiting queue; merchant dequeues on dispatch", async () => {
+  const merchantDb = testEnv.authenticatedContext(MERCHANT_UID).firestore();
+  const courierDb = testEnv.authenticatedContext(COURIER_UID).firestore();
+  const otherCourierDb = testEnv.authenticatedContext("courier_2").firestore();
+  const now = ts();
+
+  await merchantDb.collection("stores").doc(MERCHANT_UID).set({
+    ownerId: MERCHANT_UID,
+    name: "Burger Fila",
+    category: "Hamburgueria",
+    address: "Av Brasil, 100",
+    storeCode: STORE_CODE,
+    subscriptionStatus: "TRIAL",
+    planName: "Plano Pro IA",
+    monthlyFeeCents: 14990,
+    dueDay: 10,
+    autoPrintEnabled: true,
+    paperWidthMm: 80,
+    ifoodEnabled: false,
+    food99Enabled: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await merchantDb.collection("store_codes").doc(STORE_CODE).set({
+    storeId: MERCHANT_UID,
+    ownerId: MERCHANT_UID,
+    storeName: "Burger Fila",
+    category: "Hamburgueria",
+    createdAt: now,
+  });
+
+  await assertSucceeds(
+    courierDb
+      .collection("stores")
+      .doc(MERCHANT_UID)
+      .collection("couriers")
+      .doc(COURIER_UID)
+      .set({
+        courierUid: COURIER_UID,
+        storeId: MERCHANT_UID,
+        storeCode: STORE_CODE,
+        displayName: "Joao Moto",
+        status: "AVAILABLE",
+        currentLat: -23.5505,
+        currentLng: -46.6333,
+        completedDeliveries: 0,
+        inWaitingQueue: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Courier confirms arrival at store to join FIFO queue
+  await assertSucceeds(
+    courierDb
+      .collection("stores")
+      .doc(MERCHANT_UID)
+      .collection("couriers")
+      .doc(COURIER_UID)
+      .update({
+        inWaitingQueue: true,
+        queueJoinedAt: ts(3000),
+        updatedAt: ts(2000),
+      })
+  );
+
+  // Another courier cannot alter Joao's waiting queue status
+  await assertFails(
+    otherCourierDb
+      .collection("stores")
+      .doc(MERCHANT_UID)
+      .collection("couriers")
+      .doc(COURIER_UID)
+      .update({
+        inWaitingQueue: false,
+        updatedAt: ts(1000),
+      })
+  );
+
+  // Merchant dispatches courier and removes from queue (sets inWaitingQueue false)
+  await assertSucceeds(
+    merchantDb
+      .collection("stores")
+      .doc(MERCHANT_UID)
+      .collection("couriers")
+      .doc(COURIER_UID)
+      .update({
+        status: "ON_DELIVERY",
+        inWaitingQueue: false,
+        updatedAt: ts(500),
+      })
+  );
+});
+

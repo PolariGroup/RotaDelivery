@@ -109,6 +109,8 @@ service cloud.firestore {
              data.completedDeliveries is int && data.completedDeliveries >= 0 && data.completedDeliveries <= 1000000 &&
              isOptString(data, 'phone', 30) &&
              isOptString(data, 'vehiclePlate', 20) &&
+             (!('inWaitingQueue' in data) || data.inWaitingQueue is bool) &&
+             (!('queueJoinedAt' in data) || isValidTimestamp(data.queueJoinedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -302,7 +304,7 @@ service cloud.firestore {
                          incoming().courierUid == request.auth.uid &&
                          incoming().storeId == storeId &&
                          incoming().keys().hasAll(['courierUid', 'storeId', 'storeCode', 'displayName', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['courierUid', 'storeId', 'storeCode', 'displayName', 'phone', 'vehiclePlate', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['courierUid', 'storeId', 'storeCode', 'displayName', 'phone', 'vehiclePlate', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'inWaitingQueue', 'queueJoinedAt', 'createdAt', 'updatedAt']) &&
                          exists(/databases/$(database)/documents/store_codes/$(incoming().storeCode)) &&
                          get(/databases/$(database)/documents/store_codes/$(incoming().storeCode)).data.storeId == storeId;
 
@@ -315,11 +317,11 @@ service cloud.firestore {
                          incoming().storeCode == existing().storeCode &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'phone', 'vehiclePlate', 'updatedAt'])) ||
+                           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'phone', 'vehiclePlate', 'inWaitingQueue', 'queueJoinedAt', 'updatedAt'])) ||
                            (request.auth.uid == courierUid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehiclePlate', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehiclePlate', 'status', 'currentLat', 'currentLng', 'completedDeliveries', 'inWaitingQueue', 'queueJoinedAt', 'updatedAt'])) ||
                            (request.auth.uid == storeId &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedDeliveries', 'updatedAt']))
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedDeliveries', 'inWaitingQueue', 'queueJoinedAt', 'updatedAt']))
                          );
 
         allow delete: if isSignedIn() && isValidId(storeId) && isValidId(courierUid) &&

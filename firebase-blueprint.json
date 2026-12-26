@@ -106,6 +106,8 @@
         "currentLat": { "type": "number" },
         "currentLng": { "type": "number" },
         "completedDeliveries": { "type": "integer" },
+        "inWaitingQueue": { "type": "boolean", "description": "Se o motoboy confirmou chegada na loja e esta na fila de espera" },
+        "queueJoinedAt": { "type": "string", "format": "date-time", "description": "Horario de chegada confirmado via serverTimestamp() para ordem FIFO" },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },

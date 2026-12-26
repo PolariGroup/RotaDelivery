@@ -68,6 +68,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.formatBrl
+import com.example.core.formatTimeShort
+import com.example.core.formatWaitDuration
 import com.example.data.model.Courier
 import com.example.data.model.CourierStatus
 import com.example.data.model.IntegrationStatus
@@ -75,6 +77,7 @@ import com.example.data.model.Store
 import com.example.data.model.StoreIntegrations
 import com.example.data.model.SubscriptionPayment
 import com.example.data.model.WebPortalConfig
+import com.example.data.model.waitingQueueFifo
 import com.example.data.repository.PairedPrinter
 import com.example.ui.components.PaymentStatusPill
 import com.example.ui.components.StatusPill
@@ -97,6 +100,17 @@ fun MerchantTeamTab(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val code = store?.storeCode.orEmpty()
+    val waitingQueue = remember(couriers) { couriers.waitingQueueFifo() }
+    val queuePositionMap = remember(waitingQueue) {
+        waitingQueue.mapIndexed { idx, c -> c.courierUid to (idx + 1) }.toMap()
+    }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(waitingQueue.isNotEmpty()) {
+        while (waitingQueue.isNotEmpty()) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(30_000L)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -174,10 +188,98 @@ fun MerchantTeamTab(
         }
 
         item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Lista de espera (${waitingQueue.size})",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                StatusPill(
+                    label = "Ordem de chegada",
+                    containerColor = EmeraldSuccess.copy(alpha = 0.14f),
+                    contentColor = EmeraldSuccess
+                )
+            }
+        }
+
+        if (waitingQueue.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth().testTag("team_empty_waiting_queue")
+                ) {
+                    Text(
+                        text = "Nenhum motoboy confirmou chegada na loja ainda. Assim que o entregador tocar em \"Cheguei na loja\" no app dele, ele aparecerá aqui em ordem de chegada.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(waitingQueue.size, key = { idx -> "queue_${waitingQueue[idx].courierUid}" }) { index ->
+                val courier = waitingQueue[index]
+                val pos = index + 1
+                val isFirst = pos == 1
+                Surface(
+                    color = if (isFirst) EmeraldSuccess.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(
+                        if (isFirst) 1.5.dp else 1.dp,
+                        if (isFirst) EmeraldSuccess else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("team_queue_item_$pos")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (isFirst) EmeraldSuccess else CoralPrimary.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${pos}º",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isFirst) Color.White else CoralPrimary
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(courier.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Chegou às ${formatTimeShort(courier.queueJoinedAt)} • esperando há ${formatWaitDuration(courier.queueJoinedAt, nowMs)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isFirst) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isFirst) {
+                            StatusPill(
+                                label = "Próximo",
+                                containerColor = EmeraldSuccess,
+                                contentColor = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             Text(
                 "Motoboys afiliados (${couriers.size})",
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(top = 6.dp)
+                modifier = Modifier.padding(top = 8.dp)
             )
         }
 
@@ -239,12 +341,14 @@ fun MerchantTeamTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        val (bg, fg) = when (courier.statusEnum) {
-                            CourierStatus.AVAILABLE -> EmeraldSuccess.copy(alpha = 0.14f) to EmeraldSuccess
-                            CourierStatus.ON_DELIVERY -> AiIndigo.copy(alpha = 0.14f) to AiIndigo
-                            CourierStatus.OFFLINE -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+                        val qPos = queuePositionMap[courier.courierUid]
+                        val (pillLabel, bg, fg) = when {
+                            qPos != null -> Triple("${qPos}º na fila", EmeraldSuccess.copy(alpha = 0.16f), EmeraldSuccess)
+                            courier.statusEnum == CourierStatus.AVAILABLE -> Triple("Fora da fila", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                            courier.statusEnum == CourierStatus.ON_DELIVERY -> Triple(courier.statusEnum.label, AiIndigo.copy(alpha = 0.14f), AiIndigo)
+                            else -> Triple(courier.statusEnum.label, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        StatusPill(label = courier.statusEnum.label, containerColor = bg, contentColor = fg)
+                        StatusPill(label = pillLabel, containerColor = bg, contentColor = fg)
                     }
                 }
             }

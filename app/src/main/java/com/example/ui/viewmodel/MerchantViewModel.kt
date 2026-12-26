@@ -15,8 +15,11 @@ import com.example.data.model.StoreIntegrations
 import com.example.data.model.SubscriptionPayment
 import com.example.data.model.UiState
 import com.example.data.model.WebPortalConfig
+import com.example.data.model.waitingQueueFifo
+import com.example.data.repository.AddressGeocoder
 import com.example.data.repository.AiAutomationService
 import com.example.data.repository.DeliveryPlatformApiClient
+import com.example.data.repository.GeoCoords
 import com.example.data.repository.PairedPrinter
 import com.example.data.repository.RotaIaRepository
 import com.example.data.repository.ThermalPrinterManager
@@ -49,6 +52,7 @@ class MerchantViewModel(
     private val aiService: AiAutomationService,
     private val printerManager: ThermalPrinterManager,
     private val apiClient: DeliveryPlatformApiClient,
+    private val geocoder: AddressGeocoder,
     val storeId: String
 ) : ViewModel() {
 
@@ -67,7 +71,10 @@ class MerchantViewModel(
     }
 
     val storeState: StateFlow<UiState<Store?>> = repository.observeStore(storeId)
-        .map<Store?, UiState<Store?>> { UiState.Success(it) }
+        .map<Store?, UiState<Store?>> { store ->
+            resolveStoreLocationIfNeeded(store?.address.orEmpty())
+            UiState.Success(store)
+        }
         .catch { emit(unwrapError(it, TAG, "Erro ao carregar loja")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -97,6 +104,11 @@ class MerchantViewModel(
     val webPortalConfig: StateFlow<WebPortalConfig?> = repository.observeWebPortalConfig()
         .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _storeLocation = MutableStateFlow<GeoCoords?>(null)
+    val storeLocation: StateFlow<GeoCoords?> = _storeLocation.asStateFlow()
+
+    private var lastGeocodedStoreAddress: String = ""
 
     private val _banner = MutableStateFlow<MerchantBannerMessage?>(null)
     val banner: StateFlow<MerchantBannerMessage?> = _banner.asStateFlow()
@@ -187,6 +199,18 @@ class MerchantViewModel(
         }
     }
 
+    private fun resolveStoreLocationIfNeeded(address: String) {
+        val clean = address.trim()
+        if (clean.length < 5 || clean == lastGeocodedStoreAddress) return
+        lastGeocodedStoreAddress = clean
+        viewModelScope.launch {
+            val coords = geocoder.geocodeAddress(clean)
+            if (coords != null) {
+                _storeLocation.value = coords
+            }
+        }
+    }
+
     fun createNewOrder(
         channel: OrderChannel,
         customerName: String,
@@ -203,10 +227,14 @@ class MerchantViewModel(
             _isBusy.value = true
             val existingCount = ((ordersState.value as? UiState.Success)?.data?.size ?: 0)
             val orderNum = "#${1041 + existingCount}"
-            // Generate deterministic urban coordinates around Sao Paulo center for map visualization
-            val seed = (orderNum.hashCode() and 0x7FFFFFFF)
-            val lat = -23.5505 + (((seed % 40) - 20) * 0.0012)
-            val lng = -46.6333 + ((((seed / 40) % 40) - 20) * 0.0014)
+            val storeAddress = (storeState.value as? UiState.Success)?.data?.address.orEmpty()
+            val resolvedCoords = geocoder.geocodeAddress(
+                address = deliveryAddress,
+                neighborhood = neighborhood,
+                cityHint = storeAddress
+            )
+            val fallbackCoords = _storeLocation.value ?: GeoCoords(-23.5505, -46.6333)
+            val finalCoords = resolvedCoords ?: fallbackCoords
 
             val result = repository.createOrder(
                 storeId = storeId,
@@ -216,8 +244,8 @@ class MerchantViewModel(
                 customerPhone = customerPhone,
                 deliveryAddress = deliveryAddress,
                 neighborhood = neighborhood,
-                destLat = lat,
-                destLng = lng,
+                destLat = finalCoords.lat,
+                destLng = finalCoords.lng,
                 itemsSummary = itemsSummary,
                 totalCents = totalCents,
                 deliveryFeeCents = deliveryFeeCents,
@@ -226,7 +254,13 @@ class MerchantViewModel(
             )
             _isBusy.value = false
             result.onSuccess { created ->
-                _banner.value = MerchantBannerMessage("Pedido ${created.orderNumber} criado! Analisando com IA...")
+                _banner.value = MerchantBannerMessage(
+                    if (resolvedCoords != null) {
+                        "Pedido ${created.orderNumber} localizado no mapa! Analisando com IA..."
+                    } else {
+                        "Pedido ${created.orderNumber} criado (endereço aproximado — confira rua e cidade)."
+                    }
+                )
                 runAiTriageForOrder(created)
             }.onFailure { err ->
                 _banner.value = MerchantBannerMessage(err.localizedMessage ?: "Erro ao criar pedido.", true)
@@ -268,19 +302,29 @@ class MerchantViewModel(
         }
     }
 
-    fun assignCourier(order: Order, courier: Courier, aiNote: String? = null) {
+    fun assignCourier(
+        order: Order,
+        courier: Courier,
+        queuePosition: Int? = null,
+        aiNote: String? = null
+    ) {
+        val note = aiNote ?: if (queuePosition != null) {
+            "Despachado pela ordem de chegada (${queuePosition}º da fila: ${courier.displayName})."
+        } else {
+            "Despachado manualmente para ${courier.displayName}."
+        }
         viewModelScope.launch {
-            repository.assignCourierToOrder(
+            repository.dispatchOrderToCourier(
                 storeId = storeId,
                 orderId = order.id,
                 courierUid = courier.courierUid,
                 courierName = courier.displayName,
-                aiNote = aiNote
+                aiNote = note
             ).onSuccess {
-                repository.updateCourierStatus(storeId, courier.courierUid, CourierStatus.ON_DELIVERY)
-                _banner.value = MerchantBannerMessage("${courier.displayName} atribuído ao pedido ${order.orderNumber}.")
+                val posSuffix = if (queuePosition != null) " (${queuePosition}º da fila)" else ""
+                _banner.value = MerchantBannerMessage("${courier.displayName}$posSuffix despachado para ${order.orderNumber}!")
             }.onFailure { err ->
-                _banner.value = MerchantBannerMessage(err.localizedMessage ?: "Erro ao atribuir motoboy.", true)
+                _banner.value = MerchantBannerMessage(err.localizedMessage ?: "Erro ao despachar motoboy.", true)
             }
         }
     }
@@ -291,15 +335,22 @@ class MerchantViewModel(
             _banner.value = MerchantBannerMessage("Nenhum motoboy afiliado ainda. Compartilhe o código da loja!", true)
             return
         }
-        val candidate = couriers
+        val queue = couriers.waitingQueueFifo()
+        if (queue.isNotEmpty()) {
+            val first = queue.first()
+            assignCourier(order = order, courier = first, queuePosition = 1)
+            return
+        }
+        val fallback = couriers
             .filter { it.statusEnum == CourierStatus.AVAILABLE }
             .minByOrNull { it.completedDeliveries }
             ?: couriers.minByOrNull { it.completedDeliveries }
             ?: return
         assignCourier(
             order = order,
-            courier = candidate,
-            aiNote = "Despacho automático IA para ${candidate.displayName} (prioridade ${order.aiPriorityScore})."
+            courier = fallback,
+            queuePosition = null,
+            aiNote = "Nenhum motoboy na fila de espera; despachado manualmente para ${fallback.displayName}."
         )
     }
 

@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.Order
 import com.example.data.model.UiState
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.CoralPrimary
@@ -67,6 +68,7 @@ fun MerchantDashboardScreen(
     val integrationsState by viewModel.integrationsState.collectAsStateWithLifecycle()
     val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
     val webPortalConfig by viewModel.webPortalConfig.collectAsStateWithLifecycle()
+    val storeLocation by viewModel.storeLocation.collectAsStateWithLifecycle()
     val pairedPrinters by viewModel.pairedPrinters.collectAsStateWithLifecycle()
     val receiptPreview by viewModel.receiptPreviewOrder.collectAsStateWithLifecycle()
     val copilotState by viewModel.copilotState.collectAsStateWithLifecycle()
@@ -76,6 +78,7 @@ fun MerchantDashboardScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNewOrderDialog by remember { mutableStateOf(false) }
+    var dispatchTargetOrder by remember { mutableStateOf<Order?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(banner) {
@@ -203,15 +206,17 @@ fun MerchantDashboardScreen(
                             orders = orders,
                             couriers = couriers,
                             onAdvanceStatus = viewModel::advanceOrderStatus,
-                            onAutoDispatch = viewModel::smartAutoDispatch,
+                            onAutoDispatch = { order -> dispatchTargetOrder = order },
                             onRunAiTriage = viewModel::runAiTriageForOrder,
                             onOpenReceipt = viewModel::openReceiptPreview
                         )
                         1 -> MerchantMapTab(
                             storeName = store?.name ?: "Minha Loja",
+                            storeLat = storeLocation?.lat,
+                            storeLng = storeLocation?.lng,
                             orders = orders,
                             couriers = couriers,
-                            onAutoDispatch = viewModel::smartAutoDispatch,
+                            onAutoDispatch = { order -> dispatchTargetOrder = order },
                             onOpenReceipt = viewModel::openReceiptPreview
                         )
                         2 -> MerchantTeamTab(
@@ -267,6 +272,18 @@ fun MerchantDashboardScreen(
                 viewModel.closeReceiptPreview()
             },
             onDismiss = viewModel::closeReceiptPreview
+        )
+    }
+
+    dispatchTargetOrder?.let { order ->
+        DispatchOrderDialog(
+            order = order,
+            couriers = couriers,
+            onDismiss = { dispatchTargetOrder = null },
+            onDispatch = { courier, queuePos ->
+                viewModel.assignCourier(order = order, courier = courier, queuePosition = queuePos)
+                dispatchTargetOrder = null
+            }
         )
     }
 }
